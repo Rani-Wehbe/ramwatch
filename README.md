@@ -2,8 +2,8 @@
 
 Tiny macOS RAM + swap monitor. One bash script, zero dependencies.
 
-- polls `vm_stat` (wired RAM) + `sysctl vm.swapusage` every 5 seconds
-- alerts when wired RAM crosses configured thresholds (default 10 / 12 / 14 GB)
+- polls `vm_stat` (active + wired + compressed) + `sysctl vm.swapusage` every 5 seconds
+- alerts when RAM used crosses configured thresholds (default 10 / 12 / 14 GB on a 16 GB Mac)
 - **big red alert on any swap growth** (re-arms when swap drops)
 - prints to stdout and appends to `~/.ramwatch.log` (easy to watch over SSH)
 - optional macOS Notification Center banner (no sound)
@@ -71,5 +71,5 @@ ramlog
 ## Notes
 
 - macOS only (uses `vm_stat` and `sysctl vm.swapusage`).
-- "Wired" RAM is the value shown by `vm_stat` (pages wired down); adjust thresholds in `config.json` for your machine.
+- "Used" is `active + wired + compressed` from `vm_stat` (close to Activity Monitor / btop "used"). "Wired" is also shown for reference. Adjust thresholds in `config.json` for your machine.
 - Swap alerts are edge-triggered: any growth triggers once, then re-arms when swap decreases.

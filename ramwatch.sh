@@ -92,15 +92,21 @@ notify() {
   /usr/bin/osascript -e "display notification \"$msg\" with title \"$title\"" >/dev/null 2>&1 || true
 }
 
-get_wired_gb() {
-  # prints wired GB (two decimals) from vm_stat
+get_mem_gb() {
+  # prints "used_gb wired_gb" (two decimals) from vm_stat
+  # used = active + wired + compressed (occupied by compressor) — matches common "Memory Used"
   /usr/bin/vm_stat | /usr/bin/awk '
     /page size of/ { gsub(/[^0-9]/,"",$8); ps=$8 }
+    /Pages active/ { gsub(/[^0-9]/,"",$3); active=$3 }
     /Pages wired down/ { gsub(/[^0-9]/,"",$4); wired=$4 }
+    /Pages occupied by compressor/ { gsub(/[^0-9]/,"",$5); comp=$5 }
     END {
       if (ps == 0) ps=16384
+      if (active == "") active=0
       if (wired == "") wired=0
-      printf "%.2f", (wired * ps) / 1073741824
+      if (comp == "") comp=0
+      used = active + wired + comp
+      printf "%.2f %.2f", (used * ps) / 1073741824, (wired * ps) / 1073741824
     }'
 }
 
@@ -129,20 +135,20 @@ fmt_swap() {
 }
 
 status_once() {
-  local wired swap
-  wired=$(get_wired_gb)
+  local used wired swap
+  read -r used wired <<< "$(get_mem_gb)"
   swap=$(fmt_swap)
-  local plain="[$(ts)] ramwatch status | wired=${wired}GB | swap ${swap} | thresholds=${TH1}/${TH2}/${TH3}GB | interval=${INTERVAL}s"
-  local color="${C_DIM}[$(ts)]${C_RST} ramwatch status | wired=${C_GRN}${wired}GB${C_RST} | swap ${swap} | thresholds=${TH1}/${TH2}/${TH3}GB | interval=${INTERVAL}s"
+  local plain="[$(ts)] ramwatch status | used=${used}GB wired=${wired}GB | swap ${swap} | thresholds=${TH1}/${TH2}/${TH3}GB | interval=${INTERVAL}s"
+  local color="${C_DIM}[$(ts)]${C_RST} ramwatch status | used=${C_GRN}${used}GB${C_RST} wired=${wired}GB | swap ${swap} | thresholds=${TH1}/${TH2}/${TH3}GB | interval=${INTERVAL}s"
   log_line "$color" "$plain"
 }
 
 cleanup() {
-  local wired swap
-  wired=$(get_wired_gb 2>/dev/null || echo "?")
+  local used wired swap
+  read -r used wired <<< "$(get_mem_gb 2>/dev/null || echo "? ?")"
   swap=$(fmt_swap 2>/dev/null || echo "?")
-  local plain="[$(ts)] ramwatch stopped | wired=${wired}GB | swap ${swap}"
-  local color="${C_DIM}[$(ts)]${C_RST} ramwatch stopped | wired=${wired}GB | swap ${swap}"
+  local plain="[$(ts)] ramwatch stopped | used=${used}GB wired=${wired}GB | swap ${swap}"
+  local color="${C_DIM}[$(ts)]${C_RST} ramwatch stopped | used=${used}GB wired=${wired}GB | swap ${swap}"
   log_line "$color" "$plain"
   exit 0
 }
@@ -155,7 +161,7 @@ ramwatch - tiny macOS RAM/swap monitor (zero deps)
 
 Usage:
   ramwatch.sh            Start live monitor (poll every ${INTERVAL}s)
-  ramwatch.sh --status   Print current wired RAM + swap usage and exit
+  ramwatch.sh --status   Print current RAM used + swap usage and exit
   ramwatch.sh --help     Show this help
 
 Config:
@@ -164,7 +170,7 @@ Config:
         swap_growth_mb, log_file, notify
 
 Alerts:
-  RAM wired > ${TH1}/${TH2}/${TH3} GB (hysteresis re-arm on drop)
+  RAM used (active+wired+compressed) > ${TH1}/${TH2}/${TH3} GB (hysteresis re-arm on drop)
   Swap growth > ${SWAP_GROWTH_MB} MB since last poll (re-arms on drop)
 
 Log:
@@ -184,51 +190,51 @@ armed10=1; armed12=1; armed14=1
 swap_armed=1
 last_swap=""
 
-start_plain="[$(ts)] ramwatch started | interval=${INTERVAL}s | thresholds=${TH1}/${TH2}/${TH3}GB wired | swap_growth>${SWAP_GROWTH_MB}MB | log=${LOGFILE:-off}"
-start_color="${C_DIM}[$(ts)]${C_RST} ramwatch started | interval=${INTERVAL}s | thresholds=${TH1}/${TH2}/${TH3}GB wired | swap_growth>${SWAP_GROWTH_MB}MB | log=${LOGFILE:-off}"
+start_plain="[$(ts)] ramwatch started | interval=${INTERVAL}s | thresholds=${TH1}/${TH2}/${TH3}GB (used) | swap_growth>${SWAP_GROWTH_MB}MB | log=${LOGFILE:-off}"
+start_color="${C_DIM}[$(ts)]${C_RST} ramwatch started | interval=${INTERVAL}s | thresholds=${TH1}/${TH2}/${TH3}GB (used) | swap_growth>${SWAP_GROWTH_MB}MB | log=${LOGFILE:-off}"
 log_line "$start_color" "$start_plain"
 status_once
 
 while true; do
-  wired=$(get_wired_gb)
+  read -r used wired <<< "$(get_mem_gb)"
   swap_used=$(get_swap_used_mb)
   swap_info=$(fmt_swap)
   now=$(ts)
 
-  # Determine RAM level
+  # Determine RAM level (based on used = active + wired + compressed)
   level="ok"
   color="$C_GRN"
-  ge14=$(awk -v w="$wired" -v t="$TH3" 'BEGIN{print (w+0>=t+0)?1:0}')
-  ge12=$(awk -v w="$wired" -v t="$TH2" 'BEGIN{print (w+0>=t+0)?1:0}')
-  ge10=$(awk -v w="$wired" -v t="$TH1" 'BEGIN{print (w+0>=t+0)?1:0}')
-  lt10=$(awk -v w="$wired" -v t="$TH1" 'BEGIN{print (w+0<t+0)?1:0}')
-  lt12=$(awk -v w="$wired" -v t="$TH2" 'BEGIN{print (w+0<t+0)?1:0}')
-  lt14=$(awk -v w="$wired" -v t="$TH3" 'BEGIN{print (w+0<t+0)?1:0}')
+  ge14=$(awk -v w="$used" -v t="$TH3" 'BEGIN{print (w+0>=t+0)?1:0}')
+  ge12=$(awk -v w="$used" -v t="$TH2" 'BEGIN{print (w+0>=t+0)?1:0}')
+  ge10=$(awk -v w="$used" -v t="$TH1" 'BEGIN{print (w+0>=t+0)?1:0}')
+  lt10=$(awk -v w="$used" -v t="$TH1" 'BEGIN{print (w+0<t+0)?1:0}')
+  lt12=$(awk -v w="$used" -v t="$TH2" 'BEGIN{print (w+0<t+0)?1:0}')
+  lt14=$(awk -v w="$used" -v t="$TH3" 'BEGIN{print (w+0<t+0)?1:0}')
 
   if [ "$ge14" = "1" ]; then level="CRITICAL"; color="$C_RED"
   elif [ "$ge12" = "1" ]; then level="HIGH"; color="$C_ORG"
   elif [ "$ge10" = "1" ]; then level="WARN"; color="$C_YEL"
   fi
 
-  plain="[$now] wired=${wired}GB (${level}) | swap ${swap_info}"
-  line="${C_DIM}[$now]${C_RST} wired=${color}${wired}GB${C_RST} (${level}) | swap ${swap_info}"
+  plain="[$now] used=${used}GB wired=${wired}GB (${level}) | swap ${swap_info}"
+  line="${C_DIM}[$now]${C_RST} used=${color}${used}GB${C_RST} wired=${wired}GB (${level}) | swap ${swap_info}"
   log_line "$line" "$plain"
 
   # RAM threshold alerts (edge-triggered with hysteresis)
   if [ "$ge14" = "1" ] && [ "$armed14" = "1" ]; then
-    msg="[$now] ALERT: wired RAM ${wired}GB >= ${TH3}GB (CRITICAL)"
+    msg="[$now] ALERT: RAM used ${used}GB >= ${TH3}GB (CRITICAL)"
     log_line "${C_RED}${msg}${C_RST}" "$msg"
-    notify "ramwatch: RAM CRITICAL" "Wired RAM ${wired}GB >= ${TH3}GB"
+    notify "ramwatch: RAM CRITICAL" "RAM used ${used}GB >= ${TH3}GB"
     armed14=0; armed12=0; armed10=0
   elif [ "$ge12" = "1" ] && [ "$armed12" = "1" ]; then
-    msg="[$now] ALERT: wired RAM ${wired}GB >= ${TH2}GB (HIGH)"
+    msg="[$now] ALERT: RAM used ${used}GB >= ${TH2}GB (HIGH)"
     log_line "${C_ORG}${msg}${C_RST}" "$msg"
-    notify "ramwatch: RAM HIGH" "Wired RAM ${wired}GB >= ${TH2}GB"
+    notify "ramwatch: RAM HIGH" "RAM used ${used}GB >= ${TH2}GB"
     armed12=0; armed10=0
   elif [ "$ge10" = "1" ] && [ "$armed10" = "1" ]; then
-    msg="[$now] ALERT: wired RAM ${wired}GB >= ${TH1}GB (WARN)"
+    msg="[$now] ALERT: RAM used ${used}GB >= ${TH1}GB (WARN)"
     log_line "${C_YEL}${msg}${C_RST}" "$msg"
-    notify "ramwatch: RAM WARN" "Wired RAM ${wired}GB >= ${TH1}GB"
+    notify "ramwatch: RAM WARN" "RAM used ${used}GB >= ${TH1}GB"
     armed10=0
   fi
 
