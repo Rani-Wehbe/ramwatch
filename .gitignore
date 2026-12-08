@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# logs / runtime
+*.log
+.ramwatch.log
+
+# editors
+.vscode/
+.idea/
+
+# local tools
+.fallow/
+.codegraph/
+
+# env / misc
+.env
+.env.*
+*.swp
+*.swo
+*~

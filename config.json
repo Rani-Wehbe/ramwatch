@@ -1,0 +1,9 @@
+{
+  "interval_seconds": 5,
+  "ram_warn_gb": 10,
+  "ram_high_gb": 12,
+  "ram_critical_gb": 14,
+  "swap_growth_mb": 0,
+  "log_file": "~/.ramwatch.log",
+  "notify": true
+}
